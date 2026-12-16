@@ -130,6 +130,25 @@ def parse_links(raw):
     return out
 
 
+def expand_subscriptions(raw):
+    """Строки https://... -- адреса подписок: раскрываем бесплатной ручкой /v1/geo/resolve
+    (она отдаёт vless:// и hysteria2:// ссылки). Остальные строки оставляем как есть."""
+    out = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if s.lower().startswith(("http://", "https://")):
+            try:
+                r = call("POST", "/geo/resolve", {"url": s})
+            except ApiError as e:
+                sys.exit(f"Подписка не раскрылась: {e.code}: {e}")
+            got = r.get("vless") or []
+            log(f"Подписка: {r.get('count', len(got))} серверов" + (" (список обрезан)" if r.get("truncated") else ""))
+            out.extend(got)
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 HOSTLIKE = re.compile(r"^[\d.:\[\]]+$|^[\w.-]+\.[a-z]{2,}(:\d+)?$", re.I)
 
 
@@ -433,9 +452,14 @@ def main():
     if not raw and os.environ.get("VPN_LINKS_FILE"):
         with open(os.environ["VPN_LINKS_FILE"], encoding="utf-8") as f:
             raw = f.read()
+    raw = expand_subscriptions(raw)
     links = parse_links(raw)
+    only = [s.lower() for s in cfg.get("only_servers") or []]
+    if only:
+        links = [l for l in links if any(s in l["name"].lower() for s in only)]
     if not links:
-        sys.exit("Нет ссылок: задайте VPN_LINKS или VPN_LINKS_FILE")
+        sys.exit("Нет ссылок: задайте VPN_LINKS / VPN_LINKS_FILE или проверьте only_servers в config.json")
+    log(f"Серверов к проверке: {len(links)}: " + ", ".join(public_label(l["name"], i + 1, names) for i, l in enumerate(links)))
 
     acc = call("GET", "/account")
     log(f"Тариф {acc.get('tier')}, баланс {acc.get('balance_total')} кр. (1 кр. = 1 коп.)")

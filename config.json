@@ -1,6 +1,7 @@
 {
   "output": "vpn-status.json",
   "keep_runs": 52,
+  "only_servers": [],
   "mobile": {
     "enabled": true,
     "operators": [],

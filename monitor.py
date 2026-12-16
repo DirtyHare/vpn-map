@@ -295,7 +295,10 @@ def run_geo(gcfg, links, names):
         try:
             pv = call("POST", "/geo/preview", body)
         except ApiError as e:
-            errors.append(f"{label}: {e.code}")
+            if e.code in GEO_SKIP:          # сервер в принципе не проверить из городов -- не ошибка
+                log(f"GEO {label}: пропущен ({e.code})")
+            else:
+                errors.append(f"{label}: {e.code}")
             continue
         log(f"GEO {label}: {pv.get('n_nodes')} городов, резерв до {pv.get('reserve_credits')} кр., ~{pv.get('estimated_sec')} с")
         if (pv.get("reserve_credits") or 0) > gcfg.get("max_reserve_credits", 2000):
@@ -343,6 +346,7 @@ def run_geo(gcfg, links, names):
 
 # ---------------------------------------------------------------- сводка / Telegram
 
+GEO_SKIP = {"port_not_allowed", "udp_not_supported", "cities_not_in_channel"}
 GEO_OK = {"ok", "partial"}
 GEO_BAD = {"blocked", "throttled", "target_error", "refused"}
 
@@ -470,6 +474,7 @@ def main():
             n = min(len(links), 20)
             log(f"Операторы: {len(units)} единиц x {n} серверов = {len(units) * n} проверок (лимит max_checks={mcfg.get('max_checks', 100)})")
         if gcfg.get("enabled", True):
+            total_geo = 0
             for i, l in enumerate(links):
                 if l["scheme"] in ("vless", "hysteria2", "hy2"):
                     body = {"targets": [l["link"]], "network": gcfg.get("network", "res"), "core": ""}
@@ -477,8 +482,15 @@ def main():
                         body["city_limit"] = gcfg["city_limit"]
                     if gcfg.get("district"):
                         body["district"] = gcfg["district"]
-                    pv = call("POST", "/geo/preview", body)
-                    log(f"GEO {public_label(l['name'], i + 1, names)}: {pv.get('n_nodes')} городов, резерв до {pv.get('reserve_credits')} кр.")
+                    label = public_label(l['name'], i + 1, names)
+                    try:
+                        pv = call("POST", "/geo/preview", body)
+                    except ApiError as e:
+                        log(f"GEO {label}: пропущен ({e.code}: {e})")
+                        continue
+                    total_geo += pv.get("reserve_credits") or 0
+                    log(f"GEO {label}: {pv.get('n_nodes')} городов, резерв до {pv.get('reserve_credits')} кр.")
+            log(f"GEO всего: резерв до {total_geo} кр. (это потолок, списывается факт по трафику)")
         log("dry-run: ничего не списано")
         return 0
 

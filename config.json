@@ -1,12 +1,14 @@
 {
   "output": "vpn-status.json",
   "keep_runs": 52,
-  "only_servers": [],
+  "only_servers": [
+    "Poland-Warsaw-WL"
+  ],
   "mobile": {
     "enabled": true,
     "operators": [],
     "dpi": "any",
-    "max_checks": 100,
+    "max_checks": 60,
     "timeout_min": 45
   },
   "geo": {

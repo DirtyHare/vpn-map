@@ -124,6 +124,17 @@
   .hb.on i{opacity:1;box-shadow:0 4px 14px rgba(106,44,255,.45)} .hb.on small{color:var(--text)}
   .hb:hover i{opacity:1}
   .seg button:focus-visible,.hb:focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
+  .prog{margin-top:16px;overflow-x:auto}
+  .prog table{border-collapse:collapse;width:100%;min-width:640px}
+  .prog th,.prog td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:center;font-size:13px;white-space:nowrap}
+  .prog th{font-size:11px;color:var(--faint);font-weight:700}
+  .prog td:first-child,.prog th:first-child{text-align:left;padding-right:12px}
+  .prog th.cur{color:var(--text)}
+  .pc2{display:inline-block;min-width:42px;padding:3px 6px;border-radius:8px;font-weight:800;font-size:12px;color:#0b0118;cursor:pointer}
+  .pc2.cur{box-shadow:0 0 0 2px var(--accent-hi)}
+  .pc2.none{background:transparent;color:var(--faint);cursor:default;font-weight:600}
+  .prog tr.sel td{background:var(--field)}
+  .prog .srvname{cursor:pointer;font-weight:700}
   .legsrv{color:var(--faint);font-size:11.5px;margin-top:8px}
 </style>
 </head>
@@ -155,6 +166,8 @@
     <div class="card" id="dead"></div>
     <div class="card"><h2>По неделям</h2><div class="hint" id="histSub"></div><div class="hist" id="hist"></div></div>
   </div>
+  <div class="card prog"><h2>Прогресс серверов</h2>
+    <div class="hint" id="progSub"></div><div id="prog"></div></div>
   <footer id="foot"></footer>
 </div>
 <div class="tip" id="tip"></div>
@@ -368,11 +381,50 @@ function renderPanel(){
   el.querySelectorAll('[data-tip]').forEach(c=>{ c.onmousemove=e=>showTip(e,decodeURIComponent(c.dataset.tip)); c.onmouseleave=()=>tip.style.opacity=0; });
 }
 
+// ---- прошлая проверка ЭТИХ ЖЕ серверов (серверы меняются по неделям)
+function prevSameServers(i){
+  const cur = servers(DATA.runs[i]), res=[], rows=[], when=[];
+  cur.forEach(sv=>{ const j=DATA.runs.findIndex((r,k)=>k>i && servers(r).includes(sv)); if(j<0) return;
+    const r=DATA.runs[j]; when.push(r.at);
+    res.push(...(r.mobile?.results||[]).filter(x=>x.server===sv));
+    rows.push(...(r.geo?.rows||[]).filter(x=>x.server===sv)); });
+  return when.length ? {servers:cur, mobile:{results:res}, geo:{rows}} : null;
+}
+const srvPct = (run, sv, src=state.src) => stats(buildSlots(run, src), null, sv).pct;
+
+// ---- таблица «сервер × неделя»
+function renderProgress(){
+  const runs = DATA.runs.slice(0,12);
+  const all = [...new Set(DATA.runs.flatMap(servers))].sort((a,b)=>a.localeCompare(b,'ru'));
+  const mlabel = state.src==='geo' ? 'Города' : MODES.find(m=>m.id===state.mode).label;
+  $('progSub').textContent = `${mlabel} · каждую неделю проверяются разные серверы, здесь видно, как менялся каждый · нажмите на ячейку, чтобы открыть ту неделю`;
+  if(!all.length){ $('prog').innerHTML='<div class="hint">Проверок пока нет</div>'; return; }
+  const head = runs.map((r,i)=>`<th class="${i===state.week?'cur':''}">${fmtDate(r.at,{day:'numeric',month:'short'})}</th>`).reverse().join('');
+  const body = all.map(sv=>{
+    const vals = runs.map((r,i)=>({i, p: servers(r).includes(sv) ? srvPct(r,sv) : undefined}));
+    const seen = vals.filter(v=>v.p!==undefined && v.p!==null);
+    let trend='<span class="hint">—</span>';
+    if(seen.length>=2){ const d=seen[0].p-seen[1].p;
+      trend = d===0 ? '<span class="hint">без изменений</span>' : `<span class="${d>0?'up':'down'}">${d>0?'▲':'▼'} ${Math.abs(d)} п.</span>`; }
+    else if(seen.length===1) trend='<span class="hint">первая проверка</span>';
+    const lastIdx = DATA.runs.findIndex(r=>servers(r).includes(sv));
+    const lastTxt = lastIdx<0 ? '—' : lastIdx===0 ? 'в последней' : fmtDate(DATA.runs[lastIdx].at,{day:'numeric',month:'short'});
+    const cells = vals.map(v=> v.p===undefined ? '<td><span class="pc2 none">·</span></td>'
+      : `<td><span class="pc2 ${v.i===state.week&&state.srv===sv?'cur':''}" data-i="${v.i}" data-sv="${esc(sv)}" style="background:${hex(v.p)}">${v.p===null?'—':v.p+'%'}</span></td>`).reverse().join('');
+    return `<tr class="${state.srv===sv?'sel':''}"><td><span class="srvname" data-sv="${esc(sv)}" title="Показать только этот сервер">${esc(sv)}</span></td>${cells}<td>${trend}</td><td class="hint">${lastTxt}</td></tr>`;
+  }).join('');
+  $('prog').innerHTML = `<table><thead><tr><th>Сервер</th>${head}<th>Изменение</th><th>Последняя проверка</th></tr></thead><tbody>${body}</tbody></table>`;
+  $('prog').querySelectorAll('.pc2[data-i]').forEach(c=>c.onclick=()=>{state.week=+c.dataset.i; state.srv=c.dataset.sv; state.zone=null; render(); });
+  $('prog').querySelectorAll('.srvname').forEach(c=>c.onclick=()=>{ const sv=c.dataset.sv;
+    if(state.srv===sv){ state.srv='any'; render(); return; }
+    const j=DATA.runs.findIndex(r=>servers(r).includes(sv)); if(j>=0){ state.week=j; state.srv=sv; state.zone=null; render(); } });
+}
+
 // ---- KPI, где не работает, история
 function renderTop(){
-  const prevRun = DATA.runs[state.week+1], prev = prevRun ? buildSlots(prevRun, state.src) : null;
+  const prevRun = prevSameServers(state.week), prev = prevRun ? buildSlots(prevRun, state.src) : null;
   const delta = (cur, mode) => { if(!prev) return ''; const p=stats(prev,null,'any',mode).pct; if(p===null||cur===null) return '';
-    const d=cur-p; return d===0 ? ' · как неделю назад' : ` · <span class="${d>0?'up':'down'}">${d>0?'▲':'▼'} ${Math.abs(d)} п.</span> к прошлой неделе`; };
+    const d=cur-p; return d===0 ? ' · как в прошлый раз' : ` · <span class="${d>0?'up':'down'}">${d>0?'▲':'▼'} ${Math.abs(d)} п.</span> к прошлой проверке этих серверов`; };
   if(state.src==='mobile'){
     const wl=stats(SLOTS,null,'any','wl'), all=stats(SLOTS,null,'any','all');
     $('kpis').innerHTML = `
@@ -393,14 +445,17 @@ function renderTop(){
       : '<div class="hint" style="color:var(--c4);padding:4px 0">Везде, где проверяли, хотя бы один сервер работает</div>'}
     ${unchecked.length?`<div class="srvmeta" style="margin-top:10px">В этот раз не проверялись: ${unchecked.join(', ')}.</div>`:''}`;
 
-  const hist = DATA.runs.slice(0,12).map((r,i)=>({i,r,st:stats(buildSlots(r,state.src),null,'any')})).reverse();
-  $('histSub').textContent = `${state.src==='geo'?'Города':MODES.find(m=>m.id===state.mode).label} · нажмите на неделю, чтобы открыть её`;
-  $('hist').innerHTML = hist.map(h=>`<button class="hb ${h.i===state.week?'on':''}" data-i="${h.i}" title="${esc(h.r.week)}">
+  const one = state.srv!=='any';
+  const hist = DATA.runs.map((r,i)=>({i,r})).filter(h=>!one || servers(h.r).includes(state.srv)).slice(0,12)
+    .map(h=>({...h, st:stats(buildSlots(h.r,state.src),null,one?state.srv:'any')})).reverse();
+  $('histSub').textContent = `${state.src==='geo'?'Города':MODES.find(m=>m.id===state.mode).label}${one?' · только '+state.srv:' · все серверы недели вместе'} · нажмите на неделю, чтобы открыть её`;
+  $('hist').innerHTML = hist.map(h=>`<button class="hb ${h.i===state.week?'on':''}" data-i="${h.i}" title="${esc(h.r.week+': '+servers(h.r).join(', '))}">
       <span class="p">${pctTxt(h.st)}</span><i style="height:${Math.max(4,(h.st.pct??0)*0.8)}px;background:${hex(h.st.pct)}"></i>
       <small>${fmtDate(h.r.at,{day:'numeric',month:'short'})}</small></button>`).join('');
   $('hist').querySelectorAll('.hb').forEach(b=>b.onclick=()=>{state.week=+b.dataset.i; state.zone=null; render();});
+  renderProgress();
 
-  $('sub').textContent = RUN ? `Проверка от ${fmtDate(RUN.at)}${state.week?' · архив':' · обновляется раз в неделю'}` : 'Проверок пока нет';
+  $('sub').textContent = RUN ? `Проверка от ${fmtDate(RUN.at)}${state.week?' · архив':' · обновляется раз в неделю'} · серверы: ${servers(RUN).join(', ')}` : 'Проверок пока нет';
   const err = RUN && RUN[state.src]?.error;
   $('foot').textContent = err ? `В этой проверке не всё получилось: ${err}` : '';
 }
@@ -413,6 +468,7 @@ function renderControls(){
   seg('segMode',MODES,'mode');
   $('modeBox').hidden = state.src==='geo';
   const SV=servers(RUN);
+  if(state.srv!=='any' && !SV.includes(state.srv)) state.srv='any';
   $('srvBox').hidden = SV.length<2;
   seg('segSrv',[{id:'any',label:'Все вместе'},...SV.map(s=>({id:s,label:s}))],'srv');
 }

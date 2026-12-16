@@ -254,7 +254,7 @@ def run_mobile(mcfg, links, names):
         else:
             status = "fail"
         results.append({
-            "server": public_label(supported[idx - 1]["name"] if idx else sname, idx or "?", names),
+            "server": supported[idx - 1].get("label") or public_label(supported[idx - 1]["name"], idx, names) if idx else public_label(sname, "?", names),
             "operator": r.get("operator"),
             "operator_name": r.get("operator_name") or r.get("operator"),
             "region": norm_region(r.get("region")),
@@ -290,7 +290,7 @@ def run_geo(gcfg, links, names):
 
     jobs, errors = [], []
     for idx, l in glinks:
-        label = public_label(l["name"], idx, names)
+        label = l.get("label") or public_label(l["name"], idx, names)
         body = dict(base, targets=[l["link"]])
         try:
             pv = call("POST", "/geo/preview", body)
@@ -401,17 +401,20 @@ def demo_runs():
               "СФО": ["Новосибирск", "Красноярск", "Омск"], "ДФО": ["Владивосток", "Хабаровск", "Якутск"]}
     isps = ["rostelecom", "beeline", "er-telecom", "mts", "megafon"]
     fails = ["tls_handshake_fail", "dpi_post_tls", "tcp_blocked", "tls_no_answer"]
-    servers = ["Нидерланды", "Финляндия"]
+    all_servers = ["Poland-Warsaw-WL", "Germany-Frankfurt-WL", "USA-NewYork-WL", "France-Paris-WL", "Netherland-Amsterdam-WL", "UK-London-DIRECT"]
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     runs = []
     for w in range(8):
         at = now - dt.timedelta(weeks=w)
         mob, geo = [], []
-        for si, s in enumerate(servers):
+        k = (7 - w) * 3
+        servers = sorted(all_servers[(k + j) % len(all_servers)] for j in range(3))
+        for s in servers:
+            si = all_servers.index(s) * 0.4 - (7 - w) * 0.15   # серверы со временем улучшаются
             for op, name in ops:
                 for reg in regs:
                     for dpi in ("off", "on"):
-                        p = (0.95 if dpi == "off" else 0.5) - si * 0.08 - (0.25 if reg in ("СКФО", "КРЫМ") else 0) - w * 0.01
+                        p = (0.95 if dpi == "off" else 0.5) - si * 0.08 - (0.25 if reg in ("СКФО", "КРЫМ") else 0)
                         x = rnd.random()
                         st, fr = ("ok", None) if x < p else ("partial", "targets_partial") if x < p + 0.05 else ("fail", rnd.choice(fails))
                         mob.append({"server": s, "operator": op, "operator_name": name, "region": reg, "dpi": dpi,
@@ -419,12 +422,64 @@ def demo_runs():
                                     "speed_mbps": round(rnd.uniform(3, 60), 1) if st == "ok" else None})
             for d, cs in cities.items():
                 for c in cs:
-                    v = rnd.choices(["ok", "partial", "blocked", "throttled", "exit_bad"], [80 - si * 10, 6, 8 + si * 8, 3, 3])[0]
+                    v = rnd.choices(["ok", "partial", "blocked", "throttled", "exit_bad"], [80 - si * 10, 6, max(1, 8 + si * 8), 3, 3])[0]
                     geo.append({"server": s, "district": d, "city": c, "provider": rnd.choice(isps), "verdict": v})
         y, wk, _ = at.isocalendar()
         runs.append({"at": at.isoformat(), "week": f"{y}-W{wk:02d}", "servers": servers,
                      "mobile": {"results": mob}, "geo": {"rows": geo}})
     return runs
+
+
+# ---------------------------------------------------------------- ротация серверов
+
+def load_history(out_path):
+    """Прошлые прогоны из vpn-status.json (демо-данные не в счёт)."""
+    if not os.path.exists(out_path):
+        return {"schema": 1, "runs": []}
+    with open(out_path, encoding="utf-8") as f:
+        old = json.load(f)
+    return {"schema": 1, "runs": []} if old.get("demo") else old
+
+
+def pick_rotation(links, names, history, rcfg, cap):
+    """Каждую неделю берём per_run серверов, которые дольше всех не проверялись
+    (никогда не проверенные -- первыми). always -- проверять каждую неделю."""
+    per_run = max(1, int(rcfg.get("per_run", 3)))
+    always = [s.lower() for s in rcfg.get("always") or []]
+    last = {}                                    # имя на карте -> номер прогона назад (0 = прошлый)
+    for age, r in enumerate(history.get("runs") or []):
+        for sv in r.get("servers") or []:
+            last.setdefault(sv, age)
+    labeled = [(public_label(l["name"], i + 1, names), l) for i, l in enumerate(links)]
+    fixed = [x for x in labeled if any(a in x[1]["name"].lower() for a in always)]
+    rest = [x for x in labeled if x not in fixed]
+    # порядок: никогда не проверяли -> проверяли давно -> недавно; при равенстве -- как в подписке
+    rest.sort(key=lambda x: -last.get(x[0], 10 ** 6))
+    n = min(per_run, cap) if cap else per_run
+    chosen = (fixed + rest)[:max(n, len(fixed))]
+    for lbl, _ in chosen:
+        age = last.get(lbl)
+        log(f"  ротация: {lbl} -- " + ("ещё ни разу не проверяли" if age is None else f"последний раз {age + 1} прогон(а) назад"))
+    order = {id(l): i for i, (_, l) in enumerate(labeled)}
+    return sorted((l for _, l in chosen), key=lambda l: order[id(l)])
+
+
+def write_archive(base_dir, run):
+    """Каждый прогон отдельно и навсегда: archive/2026-12-21.json + archive/index.json."""
+    adir = os.path.join(base_dir, "archive")
+    fname = run["at"][:10] + ".json"
+    save(os.path.join(adir, fname), run)
+    ipath = os.path.join(adir, "index.json")
+    idx = []
+    if os.path.exists(ipath):
+        with open(ipath, encoding="utf-8") as f:
+            idx = json.load(f)
+    entry = {"file": fname, "at": run["at"], "week": run["week"], "servers": run["servers"]}
+    for part in ("mobile", "geo"):
+        entry[part + "_pct"] = pct(run, part)[0]
+    idx = [e for e in idx if e.get("file") != fname] + [entry]
+    idx.sort(key=lambda e: e["at"], reverse=True)
+    save(ipath, idx)
 
 
 # ---------------------------------------------------------------- main
@@ -463,14 +518,26 @@ def main():
         links = [l for l in links if any(s in l["name"].lower() for s in only)]
     if not links:
         sys.exit("Нет ссылок: задайте VPN_LINKS / VPN_LINKS_FILE или проверьте only_servers в config.json")
-    log(f"Серверов к проверке: {len(links)}: " + ", ".join(public_label(l["name"], i + 1, names) for i, l in enumerate(links)))
-
+    # Имена на карте считаем по полному списку, чтобы «Сервер N» не менялся от недели к неделе
+    for i, l in enumerate(links):
+        l["label"] = public_label(l["name"], i + 1, names)
     acc = call("GET", "/account")
     log(f"Тариф {acc.get('tier')}, баланс {acc.get('balance_total')} кр. (1 кр. = 1 коп.)")
 
+    history = load_history(out_path)
+    rcfg = cfg.get("rotation") or {}
+    units = estimate_units(mcfg) if mcfg.get("enabled", True) else []
+    if rcfg.get("enabled"):
+        # сколько серверов влезает в max_checks при текущем числе SIM
+        cap = mcfg.get("max_checks", 100) // len(units) if units else 0
+        if units and cap < 1:
+            sys.exit(f"max_checks={mcfg.get('max_checks')} меньше, чем SIM на один сервер ({len(units)})")
+        log(f"Ротация: всего {len(links)} серверов, за раз {rcfg.get('per_run', 3)}" + (f" (по max_checks влезает {cap})" if units else ""))
+        links = pick_rotation(links, names, history, rcfg, cap)
+    log(f"Серверов к проверке: {len(links)}: " + ", ".join(l["label"] for l in links))
+
     if a.dry_run:
         if mcfg.get("enabled", True):
-            units = estimate_units(mcfg)
             n = min(len(links), 20)
             log(f"Операторы: {len(units)} единиц x {n} серверов = {len(units) * n} проверок (лимит max_checks={mcfg.get('max_checks', 100)})")
         if gcfg.get("enabled", True):
@@ -482,7 +549,7 @@ def main():
                         body["city_limit"] = gcfg["city_limit"]
                     if gcfg.get("district"):
                         body["district"] = gcfg["district"]
-                    label = public_label(l['name'], i + 1, names)
+                    label = l["label"]
                     try:
                         pv = call("POST", "/geo/preview", body)
                     except ApiError as e:
@@ -497,7 +564,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     y, wk, _ = now.isocalendar()
     run = {"at": now.isoformat(), "week": f"{y}-W{wk:02d}",
-           "servers": sorted({public_label(l["name"], i + 1, names) for i, l in enumerate(links)})}
+           "servers": sorted({l["label"] for l in links})}
     spent = 0
     if mcfg.get("enabled", True):
         try:
@@ -512,16 +579,13 @@ def main():
         except (ApiError, RuntimeError) as e:
             run["geo"] = {"error": str(e)}
 
-    data = {"schema": 1, "runs": []}
-    if os.path.exists(out_path):
-        with open(out_path, encoding="utf-8") as f:
-            old = json.load(f)
-        if not old.get("demo"):
-            data = old
-    prev = data["runs"][0] if data["runs"] else None
+    data = history
+    # для сравнения в Telegram -- прошлая проверка ЭТИХ ЖЕ серверов
+    prev = next((r for r in data["runs"] if set(r.get("servers") or []) & set(run["servers"])), None)
     data["runs"] = [run] + data["runs"][: cfg.get("keep_runs", 52) - 1]
     data["updated_at"] = now.isoformat()
     save(out_path, data)
+    write_archive(base_dir, run)
     log(f"Готово: {out_path}; списано около {spent} кр.")
     for part in ("mobile", "geo"):
         p = pct(run, part)

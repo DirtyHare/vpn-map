@@ -1,0 +1,26 @@
+{
+  "output": "vpn-status.json",
+  "keep_runs": 52,
+  "mobile": {
+    "enabled": true,
+    "operators": [],
+    "dpi": "any",
+    "max_checks": 100,
+    "timeout_min": 45
+  },
+  "geo": {
+    "enabled": true,
+    "network": "res",
+    "city_limit": 40,
+    "district": "",
+    "max_reserve_credits": 2000
+  },
+  "names": {
+    "имя-из-ссылки-после-#": "Нидерланды"
+  },
+  "telegram": {
+    "only_on_alert": true,
+    "alert_min_pct": 70,
+    "alert_drop_pct": 15
+  }
+}

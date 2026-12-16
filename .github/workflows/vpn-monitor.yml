@@ -1,0 +1,78 @@
+name: vpn-monitor
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"          # каждый понедельник в 06:00 UTC = 09:00 МСК
+  workflow_dispatch:              # кнопка «Run workflow»
+    inputs:
+      dry_run:
+        description: "Только оценка: баланс и число проверок, без списаний"
+        type: boolean
+        default: true
+  push:                           # поменяли карту -> сразу опубликовать
+    branches: [main]
+    paths: ["vpn-map.html"]
+
+permissions:
+  contents: write                 # закоммитить vpn-status.json
+  pages: write                    # опубликовать на GitHub Pages
+  id-token: write
+
+concurrency:
+  group: vpn-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BSK_KEY: ${{ secrets.BSK_KEY }}
+      VPN_LINKS: ${{ secrets.VPN_LINKS }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Оценка без списаний
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: python3 monitor.py --config config.json --dry-run
+
+      - name: Проверка VPN через bsbord.com
+        if: github.event_name == 'schedule' || !inputs.dry_run
+        run: python3 monitor.py --config config.json
+
+      - name: Сохранить результат в репозиторий
+        if: github.event_name == 'schedule' || !inputs.dry_run
+        run: |
+          git config user.name "vpn-monitor"
+          git config user.email "vpn-monitor@users.noreply.github.com"
+          git add vpn-status.json
+          git diff --cached --quiet || git commit -m "vpn-status $(date -u +%F)"
+          git push
+
+  deploy:
+    needs: check
+    if: always() && (needs.check.result == 'success' || needs.check.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # свежий коммит с новым vpn-status.json
+
+      - name: Собрать сайт
+        run: |
+          mkdir _site
+          cp vpn-map.html vpn-status.json _site/
+          cp vpn-map.html _site/index.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

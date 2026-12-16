@@ -48,8 +48,9 @@ jobs:
         run: |
           git config user.name "vpn-monitor"
           git config user.email "vpn-monitor@users.noreply.github.com"
-          git add vpn-status.json
+          git add vpn-status.json archive/
           git diff --cached --quiet || git commit -m "vpn-status $(date -u +%F)"
+          git pull --rebase
           git push
 
   deploy:
@@ -69,6 +70,7 @@ jobs:
           mkdir _site
           cp vpn-map.html vpn-status.json _site/
           cp vpn-map.html _site/index.html
+          if [ -d archive ]; then cp -r archive _site/; fi
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

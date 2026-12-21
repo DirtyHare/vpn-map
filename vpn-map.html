@@ -66,7 +66,10 @@
   .ops tbody tr[data-z]:hover td{background:var(--field)}
   .badge{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:99px;margin-left:6px;vertical-align:1px;font-weight:700}
   .b-wl{background:rgba(106,44,255,.28);color:var(--soft)} .b-no{background:var(--field);color:var(--faint)}
-  .cell{display:inline-block;width:24px;height:22px;line-height:22px;border-radius:6px;font-weight:800;font-size:12px;cursor:default}
+  .cell{display:inline-block;width:24px;height:22px;line-height:22px;border-radius:6px;font-weight:800;font-size:12px;cursor:default;text-align:center;vertical-align:middle;flex:none}
+  .dead .cell{width:28px;height:28px;line-height:28px;font-size:13px}
+  .cdot circle{fill:#fff;stroke:#0b0118;stroke-width:1.5px}
+  .cdot text{font-size:10.5px;font-weight:800;fill:#fff;paint-order:stroke;stroke:#0b0118;stroke-width:3px;stroke-linejoin:round}
   .ok{background:rgba(47,208,138,.16);color:var(--c4)} .ko{background:rgba(255,107,125,.16);color:var(--c1)} .na{background:var(--field);color:var(--faint)}
   .bottom{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;margin-top:16px}
   .heat th,.heat td{padding:6px 5px;text-align:center;font-size:13px;border-bottom:1px solid var(--line)}
@@ -280,8 +283,15 @@ const NS='http://www.w3.org/2000/svg';
 const zoneG={};
 ['СЗФО','СКФО','ЦФО','ЮФО','ПФО','УФО','СФО','ДФО','КРЫМ','KGD'].forEach(z=>{ const g=document.createElementNS(NS,'g'); g.dataset.z=z; svg.appendChild(g); zoneG[z]=g; });
 GEO.regions.forEach(r=>{ const p=document.createElementNS(NS,'path'); p.setAttribute('d',r.d); p.setAttribute('class','rg'); p.dataset.n=r.n; zoneG[r.z].appendChild(p); });
-const LBL_OFF={'KGD':[0,-34],'КРЫМ':[-34,4],'СКФО':[16,24],'ЮФО':[-2,2],'СЗФО':[0,-6]};
+const LBL_OFF={'ЦФО':[-12,20],'KGD':[0,-34],'КРЫМ':[-34,4],'СКФО':[16,24],'ЮФО':[-2,2],'СЗФО':[0,-6]};
 const lblG=document.createElementNS(NS,'g'); svg.appendChild(lblG);
+// Города-ориентиры: Москва и Петербург на карте крошечные, отмечаем точкой
+const dotG=document.createElementNS(NS,'g'); dotG.setAttribute('class','cdot'); dotG.style.pointerEvents='none'; svg.appendChild(dotG);
+[['г. Москва','Москва',6,4,'start'],['г. Санкт-Петербург','Санкт-Петербург',-6,4,'end']].forEach(([n,t,dx,dy,anchor])=>{
+  const p=svg.querySelector(`path[data-n="${n}"]`); if(!p) return;
+  const b=p.getBBox(), cx=b.x+b.width/2, cy=b.y+b.height/2;
+  dotG.insertAdjacentHTML('beforeend',`<circle cx="${cx}" cy="${cy}" r="3"/><text x="${cx+dx}" y="${cy+dy}" text-anchor="${anchor}">${t}</text>`);
+});
 const tip=$('tip');
 function showTip(e,html){tip.innerHTML=html;tip.style.opacity=1;tip.style.left=Math.min(e.clientX+14,innerWidth-330)+'px';tip.style.top=(e.clientY+14)+'px';}
 Object.entries(zoneG).forEach(([z,g])=>{

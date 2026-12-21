@@ -489,6 +489,7 @@ def main():
     ap.add_argument("--config", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"))
     ap.add_argument("--dry-run", action="store_true", help="без списаний: баланс и оценка")
     ap.add_argument("--demo", action="store_true", help="записать выдуманные данные")
+    ap.add_argument("--once-per-week", action="store_true", help="ничего не делать, если на этой неделе уже проверяли")
     a = ap.parse_args()
 
     cfg = {}
@@ -504,6 +505,13 @@ def main():
         save(out_path, {"schema": 1, "demo": True, "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "runs": demo_runs()})
         log("демо-данные записаны в", out_path)
         return 0
+
+    if a.once_per_week:
+        y, wk, _ = dt.datetime.now(dt.timezone.utc).isocalendar()
+        runs = load_history(out_path).get("runs") or []
+        if runs and runs[0].get("week") == f"{y}-W{wk:02d}":
+            log(f"На неделе {y}-W{wk:02d} проверка уже была ({runs[0].get('at')}) -- пропускаю")
+            return 0
 
     if not os.environ.get("BSK_KEY"):
         sys.exit("Нет переменной BSK_KEY (ключ bsk_live_...)")

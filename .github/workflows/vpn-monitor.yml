@@ -2,7 +2,13 @@ name: vpn-monitor
 
 on:
   schedule:
-    - cron: "0 6 * * 1"          # каждый понедельник в 06:00 UTC = 09:00 МСК
+    # GitHub часто опаздывает или пропускает запуск по расписанию,
+    # поэтому в понедельник несколько попыток; лишние сами пропустятся
+    - cron: "17 6 * * 1"         # 09:17 МСК
+    - cron: "47 8 * * 1"         # 11:47 МСК
+    - cron: "23 11 * * 1"        # 14:23 МСК
+    - cron: "53 14 * * 1"        # 17:53 МСК
+    - cron: "37 6 * * 2"         # вторник 09:37 МСК, если понедельник пропал
   workflow_dispatch:              # кнопка «Run workflow»
     inputs:
       dry_run:
@@ -39,8 +45,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
         run: python3 monitor.py --config config.json --dry-run
 
-      - name: Проверка VPN через bsbord.com
-        if: github.event_name == 'schedule' || !inputs.dry_run
+      - name: Проверка VPN через bsbord.com (по расписанию)
+        if: github.event_name == 'schedule'
+        run: python3 monitor.py --config config.json --once-per-week
+
+      - name: Проверка VPN через bsbord.com (вручную)
+        if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
         run: python3 monitor.py --config config.json
 
       - name: Сохранить результат в репозиторий
@@ -48,7 +58,8 @@ jobs:
         run: |
           git config user.name "vpn-monitor"
           git config user.email "vpn-monitor@users.noreply.github.com"
-          git add vpn-status.json archive/
+          git add vpn-status.json
+          if [ -d archive ]; then git add archive/; fi
           git diff --cached --quiet || git commit -m "vpn-status $(date -u +%F)"
           git pull --rebase
           git push

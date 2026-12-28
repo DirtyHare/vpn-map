@@ -587,6 +587,15 @@ def main():
         except (ApiError, RuntimeError) as e:
             run["geo"] = {"error": str(e)}
 
+    # Совсем пустой прогон (сервис недоступен и т.п.) в историю не пишем: следующая попытка повторит.
+    # Если хоть какие-то данные есть -- сохраняем, чтобы не платить за них второй раз.
+    if not ((run.get("mobile") or {}).get("results") or (run.get("geo") or {}).get("rows")):
+        for part in ("mobile", "geo"):
+            log(f"  {part}: {(run.get(part) or {}).get('error') or 'нет данных'}")
+        log(f"Данных нет, прогон не сохранён; списано около {spent} кр.")
+        notify(run, None, cfg.get("telegram") or {}, spent)
+        return 1
+
     data = history
     # для сравнения в Telegram -- прошлая проверка ЭТИХ ЖЕ серверов
     prev = next((r for r in data["runs"] if set(r.get("servers") or []) & set(run["servers"])), None)
@@ -600,8 +609,7 @@ def main():
         if p[0] is not None:
             log(f"  {part}: {p[0]}% ({p[1]}/{p[2]})")
     notify(run, prev, cfg.get("telegram") or {}, spent)
-    ok = any("error" not in (run.get(p) or {"error": 1}) for p in ("mobile", "geo"))
-    return 0 if ok else 1
+    return 0
 
 
 def save(path, data):

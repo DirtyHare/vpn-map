@@ -12,6 +12,10 @@ on:
         description: "Только оценка: баланс и число проверок, без списаний"
         type: boolean
         default: true
+      servers:
+        description: "Какие серверы, через запятую (пусто = по очереди)"
+        type: string
+        default: ""
   push:                           # поменяли карту -> сразу опубликовать
     branches: [main]
     paths: ["vpn-map.html"]
@@ -42,6 +46,8 @@ jobs:
 
       - name: Оценка без списаний
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        env:
+          ONLY_SERVERS: ${{ inputs.servers }}
         run: python3 monitor.py --config config.json --dry-run
 
       - name: Проверка VPN через bsbord.com (по расписанию)
@@ -50,6 +56,8 @@ jobs:
 
       - name: Проверка VPN через bsbord.com (вручную)
         if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+        env:
+          ONLY_SERVERS: ${{ inputs.servers }}
         run: python3 monitor.py --config config.json
 
       - name: Сохранить результат в репозиторий

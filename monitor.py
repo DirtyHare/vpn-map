@@ -6,6 +6,7 @@
   BSK_KEY        ключ bsk_live_...
   VPN_LINKS      ссылки vless:// hysteria2:// trojan:// ... по одной в строке
   VPN_LINKS_FILE или путь к файлу с такими ссылками (удобно на VPS, chmod 600)
+  ONLY_SERVERS   по желанию: проверить именно эти серверы (части имён через запятую), без ротации
   TG_TOKEN, TG_CHAT_ID   по желанию: сводка/алерт в Telegram
 
 Запуск:
@@ -468,6 +469,8 @@ def write_archive(base_dir, run):
     """Каждый прогон отдельно и навсегда: archive/2026-12-21.json + archive/index.json."""
     adir = os.path.join(base_dir, "archive")
     fname = run["at"][:10] + ".json"
+    if os.path.exists(os.path.join(adir, fname)):      # второй прогон за день не затирает первый
+        fname = run["at"][:16].replace("T", "_").replace(":", "-") + ".json"
     save(os.path.join(adir, fname), run)
     ipath = os.path.join(adir, "index.json")
     idx = []
@@ -535,7 +538,18 @@ def main():
     history = load_history(out_path)
     rcfg = cfg.get("rotation") or {}
     units = estimate_units(mcfg) if mcfg.get("enabled", True) else []
-    if rcfg.get("enabled"):
+    wanted = [w.strip().lower() for w in os.environ.get("ONLY_SERVERS", "").split(",") if w.strip()]
+    if wanted:
+        # ручная перепроверка: ровно эти серверы, ротация не участвует
+        missing = [w for w in wanted if not any(w in l["name"].lower() for l in links)]
+        if missing:
+            sys.exit(f"Не нашёл серверы: {', '.join(missing)}. Есть: " + ", ".join(l["label"] for l in links))
+        links = [l for l in links if any(w in l["name"].lower() for w in wanted)]
+        n = len(units) * len(links)
+        if n > mcfg.get("max_checks", 100):
+            sys.exit(f"Выбрано {len(links)} серверов = {n} проверок, это больше max_checks={mcfg.get('max_checks', 100)}. Ничего не списано.")
+        log("Серверы выбраны вручную, ротация не используется")
+    elif rcfg.get("enabled"):
         # сколько серверов влезает в max_checks при текущем числе SIM
         cap = mcfg.get("max_checks", 100) // len(units) if units else 0
         if units and cap < 1:

@@ -2,13 +2,10 @@ name: vpn-monitor
 
 on:
   schedule:
-    # GitHub часто опаздывает или пропускает запуск по расписанию,
-    # поэтому в понедельник несколько попыток; лишние сами пропустятся
-    - cron: "17 6 * * 1"         # 09:17 МСК
-    - cron: "47 8 * * 1"         # 11:47 МСК
-    - cron: "23 11 * * 1"        # 14:23 МСК
-    - cron: "53 14 * * 1"        # 17:53 МСК
-    - cron: "37 6 * * 2"         # вторник 09:37 МСК, если понедельник пропал
+    # GitHub опаздывает с расписанием на часы и пропускает часть запусков, поэтому пробуем
+    # каждый час весь понедельник. Проверяет первая сработавшая попытка, остальные пропускаются.
+    - cron: "23 0-20 * * 1"      # понедельник, 03:23-23:23 МСК
+    - cron: "23 6,12 * * 2"      # вторник, запасные
   workflow_dispatch:              # кнопка «Run workflow»
     inputs:
       dry_run:
@@ -40,6 +37,8 @@ jobs:
       TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # свежие данные: попытка из очереди увидит уже сделанную проверку
 
       - name: Оценка без списаний
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
@@ -70,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,5 +86,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-      - id: deployment
+      - id: deploy1
+        continue-on-error: true         # GitHub иногда не сразу видит загруженный сайт
+        uses: actions/deploy-pages@v4
+      - if: steps.deploy1.outcome == 'failure'
+        run: sleep 60
+      - id: deploy2
+        if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v4
